@@ -11,48 +11,106 @@ class MediaControllerCallbackHandler(
     private val gateway: MediaCenterBridge,
     private val onSessionDestroyed: () -> Unit
 ) : MediaController.Callback() {
+
     private var isPlaying = false
+    private var lastPlaybackStatus: Int = -1
 
     override fun onMetadataChanged(metadata: MediaMetadata?) {
         Log.i("MediaControllerCallback", "Metadata changed: ${metadata?.description?.title}")
+
         metadata?.let {
-            updateBridgeWithMetadata(if (isPlaying) 1 else 0)
+            val playbackStatus = androidStateToXsfStatus(controller.playbackState?.state)
+            updateBridgeWithMetadata(
+                playbackStatus = playbackStatus,
+                reason = "metadata changed"
+            )
         }
     }
 
     override fun onPlaybackStateChanged(state: PlaybackState?) {
         Log.d("MediaControllerCallback", "PlaybackState changed: ${state?.state}")
-        state?.let {
-            val newIsPlaying = when (state.state) {
-                PlaybackState.STATE_PLAYING,
-                PlaybackState.STATE_BUFFERING,
-                PlaybackState.STATE_CONNECTING -> true
-                PlaybackState.STATE_PAUSED,
-                PlaybackState.STATE_STOPPED,
-                PlaybackState.STATE_ERROR -> false
-                else -> isPlaying
-            }
 
-            if (newIsPlaying != isPlaying) {
-                isPlaying = newIsPlaying
-                updateBridgeWithMetadata(isPlaying = if (isPlaying) 1 else 0)
-            }
+        state ?: return
 
-            if (isPlaying) {
-                gateway.updateProgress(state.position)
-            }
+        val playbackStatus = androidStateToXsfStatus(state.state)
+        isPlaying = playbackStatus == 1
+
+        /*
+         * Важно:
+         * отправляем состояние в XSFMediaCenter не только при смене isPlaying,
+         * а при каждом явном PLAYING/PAUSED/STOPPED.
+         * Иначе UI MediaCenter может не получить paused-состояние и оставить старую иконку.
+         */
+        val shouldPublish =
+            playbackStatus != lastPlaybackStatus ||
+                    state.state == PlaybackState.STATE_PLAYING ||
+                    state.state == PlaybackState.STATE_PAUSED ||
+                    state.state == PlaybackState.STATE_STOPPED
+
+        if (shouldPublish) {
+            lastPlaybackStatus = playbackStatus
+
+            updateBridgeWithMetadata(
+                playbackStatus = playbackStatus,
+                reason = "playback state changed"
+            )
+        }
+
+        if (isPlaying) {
+            gateway.updateProgress(state.position)
         }
     }
 
     override fun onSessionDestroyed() {
         Log.i("MediaControllerCallback", "Session destroyed")
+
+        updateBridgeWithMetadata(
+            playbackStatus = 2,
+            reason = "session destroyed"
+        )
+
         onSessionDestroyed.invoke()
     }
 
-    private fun updateBridgeWithMetadata(isPlaying: Int) {
+    private fun androidStateToXsfStatus(androidState: Int?): Int {
+        return when (androidState) {
+            PlaybackState.STATE_PLAYING,
+            PlaybackState.STATE_BUFFERING,
+            PlaybackState.STATE_CONNECTING -> 1 // XSF STATE_PLAYING
+
+            PlaybackState.STATE_PAUSED -> 0 // XSF STATE_PAUSED
+
+            PlaybackState.STATE_STOPPED,
+            PlaybackState.STATE_ERROR,
+            PlaybackState.STATE_NONE -> 2 // условно stopped / inactive
+
+            else -> if (isPlaying) 1 else 0
+        }
+    }
+
+    private fun updateBridgeWithMetadata(
+        playbackStatus: Int,
+        reason: String
+    ) {
         controller.metadata?.let {
             val info = MetadataAdapter.toPlaybackInfo(controller, gateway.context)
-            gateway.updateWithPlaybackInfo(info.apply { playbackStatus = isPlaying })
+
+            info.playbackStatus = playbackStatus
+
+            Log.d(
+                "MediaControllerCallback",
+                "updateBridgeWithMetadata: reason=$reason, pkg=${controller.packageName}, " +
+                        "androidState=${controller.playbackState?.state}, xsfStatus=$playbackStatus, " +
+                        "title=${info.title}"
+            )
+
+            gateway.updateWithPlaybackInfo(info)
+        } ?: run {
+            Log.w(
+                "MediaControllerCallback",
+                "Skip updateBridgeWithMetadata: metadata is null, reason=$reason, " +
+                        "pkg=${controller.packageName}, xsfStatus=$playbackStatus"
+            )
         }
     }
 }
