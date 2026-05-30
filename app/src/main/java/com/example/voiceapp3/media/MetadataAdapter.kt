@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -33,7 +34,19 @@ object MetadataAdapter {
             appName = controller.packageName
             packageName = controller.packageName
             iconUri = getPackageUri(pkg, context)
-            playbackStatus = if (state.state == 3 || state.state == 6 || state.state == 8) 1 else 0
+            playbackStatus = when (state.state) {
+                PlaybackState.STATE_PLAYING,
+                PlaybackState.STATE_BUFFERING,
+                PlaybackState.STATE_CONNECTING -> 1
+
+                PlaybackState.STATE_PAUSED -> 0
+
+                PlaybackState.STATE_STOPPED,
+                PlaybackState.STATE_ERROR,
+                PlaybackState.STATE_NONE -> 2
+
+                else -> 0
+            }
 
             title = meta.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
             artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
