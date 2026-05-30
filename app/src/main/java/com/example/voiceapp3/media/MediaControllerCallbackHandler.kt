@@ -38,14 +38,20 @@ class MediaControllerCallbackHandler(
         /*
          * Важно:
          * отправляем состояние в XSFMediaCenter не только при смене isPlaying,
-         * а при каждом явном PLAYING/PAUSED/STOPPED.
+         * а при каждом явном PLAYING/PAUSED/STOPPED/BUFFERING/CONNECTING/ERROR/NONE.
          * Иначе UI MediaCenter может не получить paused-состояние и оставить старую иконку.
          */
-        val shouldPublish =
-            playbackStatus != lastPlaybackStatus ||
-                    state.state == PlaybackState.STATE_PLAYING ||
-                    state.state == PlaybackState.STATE_PAUSED ||
-                    state.state == PlaybackState.STATE_STOPPED
+        val shouldPublish = when (state.state) {
+            PlaybackState.STATE_PLAYING,
+            PlaybackState.STATE_PAUSED,
+            PlaybackState.STATE_STOPPED,
+            PlaybackState.STATE_BUFFERING,
+            PlaybackState.STATE_CONNECTING,
+            PlaybackState.STATE_ERROR,
+            PlaybackState.STATE_NONE -> true
+
+            else -> playbackStatus != lastPlaybackStatus
+        }
 
         if (shouldPublish) {
             lastPlaybackStatus = playbackStatus
@@ -74,15 +80,17 @@ class MediaControllerCallbackHandler(
 
     private fun androidStateToXsfStatus(androidState: Int?): Int {
         return when (androidState) {
-            PlaybackState.STATE_PLAYING,
+            PlaybackState.STATE_PLAYING -> 1 // XSF STATE_PLAYING
+
             PlaybackState.STATE_BUFFERING,
-            PlaybackState.STATE_CONNECTING -> 1 // XSF STATE_PLAYING
+            PlaybackState.STATE_CONNECTING -> 3 // XSF STATE_BUFFERING
 
             PlaybackState.STATE_PAUSED -> 0 // XSF STATE_PAUSED
 
             PlaybackState.STATE_STOPPED,
-            PlaybackState.STATE_ERROR,
-            PlaybackState.STATE_NONE -> 2 // условно stopped / inactive
+            PlaybackState.STATE_ERROR -> 2 // XSF STATE_INTERRUPT / inactive
+
+            PlaybackState.STATE_NONE -> -1 // XSF STATE_NONE
 
             else -> if (isPlaying) 1 else 0
         }
@@ -92,24 +100,32 @@ class MediaControllerCallbackHandler(
         playbackStatus: Int,
         reason: String
     ) {
-        controller.metadata?.let {
+        try {
             val info = MetadataAdapter.toPlaybackInfo(controller, gateway.context)
 
             info.playbackStatus = playbackStatus
+
+            if (info.packageName.isNullOrEmpty()) {
+                info.packageName = controller.packageName
+            }
+
+            if (info.appName.isNullOrEmpty()) {
+                info.appName = controller.packageName
+            }
 
             Log.d(
                 "MediaControllerCallback",
                 "updateBridgeWithMetadata: reason=$reason, pkg=${controller.packageName}, " +
                         "androidState=${controller.playbackState?.state}, xsfStatus=$playbackStatus, " +
-                        "title=${info.title}"
+                        "title=${info.title}, metadataNull=${controller.metadata == null}"
             )
 
             gateway.updateWithPlaybackInfo(info)
-        } ?: run {
-            Log.w(
+        } catch (e: Exception) {
+            Log.e(
                 "MediaControllerCallback",
-                "Skip updateBridgeWithMetadata: metadata is null, reason=$reason, " +
-                        "pkg=${controller.packageName}, xsfStatus=$playbackStatus"
+                "Failed to update bridge: reason=$reason, pkg=${controller.packageName}, xsfStatus=$playbackStatus",
+                e
             )
         }
     }
