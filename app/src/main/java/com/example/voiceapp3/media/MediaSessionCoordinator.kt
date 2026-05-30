@@ -1,6 +1,5 @@
 package com.example.voiceapp3.media
 
-import android.content.ContentUris
 import android.content.Context
 import android.media.MediaMetadata
 import android.media.session.MediaController
@@ -9,7 +8,6 @@ import android.media.session.PlaybackState
 import android.os.Environment
 import android.os.Handler
 import android.os.SystemClock
-import android.provider.MediaStore
 import android.util.Log
 import com.example.voiceapp3.car.MediaCenterBridge
 import ecarx.xsf.mediacenter.MusicPlaybackInfo
@@ -154,6 +152,7 @@ class MediaSessionCoordinator(
             Log.e("MediaCoordinator", "Failed to publish playback status: $reason", e)
         }
     }
+	
     private fun updateCurrentSessionState() {
         val current = currentController ?: return
         val playbackState = current.playbackState ?: return
@@ -316,12 +315,13 @@ class MediaSessionCoordinator(
             )
 
             startProgressLoop(controller)
-            } catch (e: Exception) {
-                Log.e("MediaCoordinator", "Failed to publish playback status: $reason", e)
-            }
+        } catch (e: Exception) {
+            Log.e("MediaCoordinator", "Error switching to controller", e)
+            cleanupCurrentController()
         }
+    }
 
-        private fun updateCurrentSessionState() {
+    private fun cleanupCurrentController() {
         callbackHandler?.let { handler ->
             currentController?.unregisterCallback(handler)
         }
