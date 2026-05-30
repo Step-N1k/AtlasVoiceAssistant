@@ -115,9 +115,15 @@ class MediaSessionCoordinator(
         // No playing sessions found at all
         val currentSession = currentController
         if (currentSession != null && isSessionActive(currentSession)) {
-            // Current session is active but paused - keep it, just update playback status
+            // Current session is active but paused - keep it and explicitly update playback status
             Log.d("MediaCoordinator", "Current session ${currentSession.packageName} is paused but active")
             progressJob?.cancel()
+
+            publishPlaybackStatus(
+                controller = currentSession,
+                playbackStatus = 0, // XSFMediaCenter STATE_PAUSED
+                reason = "handleNonNativeSessions paused active session"
+            )
         } else {
             // No valid sessions at all, cleanup
             Log.d("MediaCoordinator", "No valid sessions found, cleaning up")
@@ -126,6 +132,28 @@ class MediaSessionCoordinator(
         }
     }
 
+    private fun publishPlaybackStatus(
+        controller: MediaController,
+        playbackStatus: Int,
+        reason: String
+    ) {
+        try {
+            val info = MetadataAdapter.toPlaybackInfo(controller, context)
+
+            info.playbackStatus = playbackStatus
+
+            Log.d(
+                "MediaCoordinator",
+                "publishPlaybackStatus: reason=$reason, pkg=${controller.packageName}, " +
+                        "androidState=${controller.playbackState?.state}, xsfStatus=$playbackStatus, " +
+                        "title=${info.title}"
+            )
+
+            gateway.updateWithPlaybackInfo(info)
+        } catch (e: Exception) {
+            Log.e("MediaCoordinator", "Failed to publish playback status: $reason", e)
+        }
+    }
     private fun updateCurrentSessionState() {
         val current = currentController ?: return
         val playbackState = current.playbackState ?: return
@@ -136,14 +164,20 @@ class MediaSessionCoordinator(
                 startProgressLoop(current)
             }
 
-            // Update playback status to playing (in case it was paused before)
-            val info = MetadataAdapter.toPlaybackInfo(current, context)
-            gateway.updateWithPlaybackInfo(info.apply {
-                playbackStatus = 1 // Playing
-            })
+            publishPlaybackStatus(
+                controller = current,
+                playbackStatus = 1, // XSFMediaCenter STATE_PLAYING
+                reason = "updateCurrentSessionState playing"
+            )
         } else if (isSessionActive(current)) {
             // Session is paused but still active
             progressJob?.cancel()
+
+            publishPlaybackStatus(
+                controller = current,
+                playbackStatus = 0, // XSFMediaCenter STATE_PAUSED
+                reason = "updateCurrentSessionState paused active session"
+            )
         } else {
             // Session is no longer active, cleanup
             Log.i("MediaCoordinator", "Current session ${current.packageName} is no longer active")
@@ -273,18 +307,21 @@ class MediaSessionCoordinator(
             currentController = controller
             callbackHandler = handler
 
-            val info = MetadataAdapter.toPlaybackInfo(controller, context)
             gateway.registerPlayer(controller.packageName)
-            gateway.updateWithPlaybackInfo(info.apply { playbackStatus = 1 })
+
+            publishPlaybackStatus(
+                controller = controller,
+                playbackStatus = 1, // XSFMediaCenter STATE_PLAYING
+                reason = "switchToController playing session"
+            )
 
             startProgressLoop(controller)
-        } catch (e: Exception) {
-            Log.e("MediaCoordinator", "Error switching to controller", e)
-            cleanupCurrentController()
+            } catch (e: Exception) {
+                Log.e("MediaCoordinator", "Failed to publish playback status: $reason", e)
+            }
         }
-    }
 
-    private fun cleanupCurrentController() {
+        private fun updateCurrentSessionState() {
         callbackHandler?.let { handler ->
             currentController?.unregisterCallback(handler)
         }
